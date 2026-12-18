@@ -8,7 +8,7 @@
 export const meta = {
   id: 'com.huangguoai',
   name: '黄果短剧（AI站）',
-  version: '1.0.0',
+  version: '1.0.1',
   protocol: 1,
   description: '黄果短剧 AI 站（huangguoai.com）点播源',
   homepage: 'https://huangguoai.com/',
@@ -311,6 +311,41 @@ export default function (hg) {
         const epNum = epMatch ? Number(epMatch[1]) : 1;
         const epPath = epNum > 1 ? `/video/${mediaId}/${epNum}/` : `/video/${mediaId}/`;
         const epUrl = BASE + epPath;
+
+        // 先走站点 JSON 播放接口（公开实现里记录的路径），递归找 m3u8/mp4
+        try {
+          const res = await hg.http.fetch({
+            url: `${BASE}/api/videos/${encodeURIComponent(mediaId)}/episodes/${epNum}/playback`,
+            headers: { 'User-Agent': UA, 'Accept-Language': 'zh-CN,zh;q=0.9', Referer: epUrl },
+            responseType: 'json',
+            signal: ctx && ctx.signal,
+          });
+          if (res.ok && res.data) {
+            const found = [];
+            const walk = (v) => {
+              if (typeof v === 'string') {
+                if (/^https:\/\/[^\s"'<>]+\.(m3u8|mp4)(\?[^\s"'<>]*)?$/i.test(v)) found.push(v);
+              } else if (Array.isArray(v)) v.forEach(walk);
+              else if (v && typeof v === 'object') Object.values(v).forEach(walk);
+            };
+            walk(res.data);
+            const directApi = found.find((u) => /\.m3u8(\?|$)/i.test(u)) || found[0];
+            if (directApi) {
+              return {
+                streams: [
+                  {
+                    url: directApi,
+                    kind: 'media',
+                    format: /\.m3u8(\?|$)/i.test(directApi) ? 'hls' : 'progressive',
+                    headers: { Referer: epUrl },
+                  },
+                ],
+              };
+            }
+          }
+        } catch {
+          // 接口失败则继续走页面提取
+        }
 
         const { html } = await fetchPage(epPath, ctx);
         const unescaped = html.replace(/\\\//g, '/').replace(/\\u0026/g, '&');
